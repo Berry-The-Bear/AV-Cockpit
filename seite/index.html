@@ -125,7 +125,8 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     const w = paket.kennzahlen[0], alt = paket.szenarien[0], probe = window.rentenrechnung(paket._annahmen, +w.depot, +w.einstand, w.stand).szenario;
     if (['gesetzliche_rente', 'av_depot', 'freies_depot', 'summe', 'zusatz_grundbedarf'].some(f => Math.abs(probe[f] - alt[f]) > 2)) { console.error('Rentenrechnung weicht vom Wochenstand ab'); return false; }
     const x = window.rentenrechnung(paket._annahmen, depot, einstand, stand);
-    D.szenarien = [{...alt, ...x.szenario}]; D.av_verlauf = x.av; D.kennzahlen[0].zusatz_tief = x.szenario.zusatz_grundbedarf; return true;
+    const ft = window.rentenrechnung({...paket._annahmen, rendite: paket._annahmen.finanztip}, depot, einstand, stand).szenario;
+    D.szenarien = [{...alt, ...x.szenario, abstand_finanztip: ft.abstand_grundbedarf, zusatz_finanztip: ft.zusatz_grundbedarf}]; D.av_verlauf = x.av; D.kennzahlen[0].zusatz_tief = x.szenario.zusatz_grundbedarf; return true;
   }
   const rund = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;
   function einrechnen(q) {   // Tageskurse auf den Wochenstand legen
