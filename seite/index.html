@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.onvista.de; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.onvista.de https://ec.europa.eu; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Cockpit">
 <title>Cockpit</title>
@@ -22,6 +22,9 @@
 #dash-root[hidden],#sperre[hidden]{display:none}.dash-select{appearance:auto;font:inherit;color:var(--color-fg);background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:8px;padding:6px 10px}
 #sperre{max-width:420px;margin:18vh auto;padding:0 20px;font-family:var(--font-anthropic-sans);color:var(--color-fg);line-height:1.5}
 #sperre h1{font-family:var(--font-anthropic-serif);font-weight:400}
+#eintragen{margin:0}.kauf{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;align-items:end}
+.kauf label{display:grid;gap:6px;font-size:13px;color:var(--color-fg-muted)}.kauf input,.kauf select{font:inherit;font-size:16px;color:var(--color-fg);background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:8px;padding:8px 10px;min-height:42px;width:100%;min-width:0}
+.kauf button{min-height:42px}.eigene{list-style:none;margin:12px 0 0;padding:0}.eigene li{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--color-border-line);font-size:14px}
 .fuss{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px;font-family:var(--font-anthropic-sans);font-size:13px;color:var(--color-fg-muted)}
 </style>
 </head>
@@ -65,11 +68,11 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
 // Hülle: Entschlüsselung, Tageskurse und die kleine Datenschicht für die Ansichten
 (async () => {
   const sperre = document.getElementById('sperre'), wurzel = document.getElementById('dash-root');
-  const SP = 'cockpit-schluessel', VL = 'cockpit-verlauf', meldung = document.getElementById('meldung');
+  const SP = 'cockpit-schluessel', VL = 'cockpit-verlauf', KL = 'cockpit-kaeufe', PL = 'cockpit-preise', meldung = document.getElementById('meldung');
   const lesen = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const halt = t => { wurzel.hidden = true; sperre.hidden = false; meldung.textContent = t; };
   const holen = async f => { const r = await fetch(f + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) throw new Error(f + ' ' + r.status); return r; };
-  const m = location.hash.match(/^#k=([\w-]{43})$/), k = m ? m[1] : lesen(SP);
+  const m = location.hash.match(/^#k=([\w-]{43})(?:&p=([\w-]+))?$/), k = m ? m[1] : lesen(SP);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#k=')) location.reload(); });
   if (!k) return halt('Bitte öffne die Seite einmal mit deinem vollständigen Link.');
   let roh;
@@ -80,13 +83,54 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     catch (e) { return halt('Dieser Link passt nicht. Bitte prüfe, ob er vollständig ist.'); }
   } catch (e) { return halt('Die Daten konnten nicht geladen werden. Bitte prüfe deine Internetverbindung.'); }
   if (m) try { localStorage.setItem(SP, k); } catch (e) { /* privates Fenster: Link bleibt nötig */ }
-  let D = JSON.parse(roh), L = {};
+  const paket = JSON.parse(roh); let D = JSON.parse(roh), L = {};
+  { const s = document.createElement('script'); s.textContent = paket._rente; document.body.append(s); }
+  const merken = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+
+  // Selbst eingetragene Käufe: liegen nur auf diesem Gerät, bis sie im Wochenstand stehen
+  let eigeneKaeufe = []; try { eigeneKaeufe = JSON.parse(lesen(KL)) || []; } catch (e) { eigeneKaeufe = []; }
+  const gueltig = k => k && /^\w{1,40}$/.test(k.id) && /^\d{4}-\d\d-\d\d$/.test(k.datum) && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(k.isin) && typeof k.name === 'string' && k.name.length < 90 && k.stueck > 0 && k.kosten > 0;
+  if (m && m[2]) {   // Käufe von einem anderen Gerät
+    try { JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))).filter(gueltig).forEach(k => { if (!eigeneKaeufe.some(e => e.id === k.id)) eigeneKaeufe.push(k); }); merken(KL, eigeneKaeufe); } catch (e) { /* unvollständiger Link */ }
+    history.replaceState(null, '', '#k=' + k);
+  }
+  eigeneKaeufe = eigeneKaeufe.filter(gueltig);
+  const tickerZu = isin => Object.keys(paket._fonds).find(t => paket._fonds[t].isin === isin), ohne = n => n.replace(' (ETF)', '');
+  const isinVon = new Map(Object.entries(paket._ticker).map(([n, t]) => [ohne(n), paket._fonds[t].isin]));
+  // Steht der Kauf schon im Wochenstand? Gleiches Wertpapier, höchstens 4 Tage und 2 % Stückzahl daneben, jeder nur einmal
+  function abgleich(liste) {
+    const weg = new Set();
+    return liste.filter(k => { const t = paket.kaeufe.find(r => !weg.has(r.nr) && isinVon.get(r.wertpapier) === k.isin && Math.abs(Date.parse(r.datum) - Date.parse(k.datum)) <= 4 * 864e5 && Math.abs(r.stueck / k.stueck - 1) <= 0.02); if (t) weg.add(t.nr); return !t; });
+  }
+  { const offen = abgleich(eigeneKaeufe); if (offen.length !== eigeneKaeufe.length) { eigeneKaeufe = offen; merken(KL, eigeneKaeufe); } }
+  function grundlage() {   // Wochenstand plus eigene Käufe
+    D = JSON.parse(roh); const alt = D.kennzahlen[0];
+    eigeneKaeufe.forEach((k, i) => {
+      let t = tickerZu(k.isin), p;
+      if (t) p = D.positionen.find(x => D._ticker[x.wertpapier] === t);
+      else {
+        t = k.isin; const etf = k.art === 'ETF', name = k.name + (etf ? ' (ETF)' : '');
+        D._fonds[t] = D._fonds[t] || {isin: k.isin, tfs: etf ? 0.3 : 0, laender: etf ? {OTHER: 100} : {[k.isin.slice(0, 2)]: 100}, branchen: {Sonstige: 100}, firmen: etf ? {} : {[k.name]: 100}};
+        p = D.positionen.find(x => D._ticker[x.wertpapier] === t);
+        if (!p) { D._ticker[name] = t; p = {wertpapier: name, art: etf ? 'ETF' : 'Aktie', stueck: 0, kurs: k.kosten / k.stueck, kursdatum: k.datum, wert: 0, einstand: 0, abstand_hoch_pct: 0}; D.positionen.push(p); }
+      }
+      p.stueck = +p.stueck + k.stueck; p.einstand = +p.einstand + k.kosten;
+      D.kaeufe.push({nr: 'e' + i, wertpapier: ohne(p.wertpapier), datum: k.datum, stueck: k.stueck, einstand_je_stueck: k.kosten / k.stueck, vorab_je_stueck: 0, kurs: +p.kurs, teilfreistellung: D._fonds[t].tfs, steuersatz: D.kaeufe[0].steuersatz});
+      alt.einstand = +alt.einstand + k.kosten;
+      D.verlauf.forEach(r => { if (r.datum >= k.datum) { r.einstand = +r.einstand + k.kosten; r.depot = +r.depot + k.stueck * p.kurs; } });
+    });
+    return alt;
+  }
+  function rente(depot, einstand, stand) {   // nur wenn die Rechnung hier dasselbe ergibt wie der geprüfte Wochenstand
+    const w = paket.kennzahlen[0], alt = paket.szenarien[0], probe = window.rentenrechnung(paket._annahmen, +w.depot, +w.einstand, w.stand).szenario;
+    if (['gesetzliche_rente', 'av_depot', 'freies_depot', 'summe', 'zusatz_grundbedarf'].some(f => Math.abs(probe[f] - alt[f]) > 2)) { console.error('Rentenrechnung weicht vom Wochenstand ab'); return false; }
+    const x = window.rentenrechnung(paket._annahmen, depot, einstand, stand);
+    D.szenarien = [{...alt, ...x.szenario}]; D.av_verlauf = x.av; D.kennzahlen[0].zusatz_tief = x.szenario.zusatz_grundbedarf; return true;
+  }
   const rund = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;
   function einrechnen(q) {   // Tageskurse auf den Wochenstand legen
-    D = JSON.parse(roh); L = {fehler: !q};
-    if (!q) return;
-    const tag = {}, P = D.positionen, alt = D.kennzahlen[0];
-    let vor = 0, juengster = '', geaendert = false;
+    const alt = grundlage(), tag = {}, P = D.positionen; L = {fehler: !q}; q = q || {kurse: {}};
+    let vor = 0, juengster = '', geaendert = false; const einstand = +alt.einstand, wochenstand = alt.stand;
     P.forEach(p => {
       const t = D._ticker[p.wertpapier], x = q.kurse[t]; tag[t] = +p.kurs;
       const neu = x && x.zeit.slice(0, 10) >= p.kursdatum;
@@ -94,20 +138,24 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
       p.kurs = tag[t]; p.wert = rund(p.stueck * tag[t]); p.gewinn = rund(p.wert - p.einstand); p.gewinn_pct = rund((p.wert / p.einstand - 1) * 100, 1);
       vor += p.stueck * (neu && x.vortag ? x.vortag : tag[t]);
     });
-    if (!geaendert) { L.fehler = true; return; }
-    const depot = d3.sum(P, p => p.wert), dt = juengster.slice(0, 10), diff = depot - alt.depot;
+    if (!geaendert) { L.fehler = true; juengster = alt.stand; }
+    const depot = d3.sum(P, p => p.wert), dt = juengster.slice(0, 10), diff = depot - alt.depot - d3.sum(eigeneKaeufe, k => k.kosten);
     P.forEach(p => { p.anteil_pct = rund(p.wert / depot * 100, 1); }); P.sort((a, b) => b.wert - a.wert);
-    L = {zeit: juengster, geholt: q.geholt, heute: depot - vor, veraltet: P.filter(p => p.kursdatum < dt).map(p => p.wertpapier)};
+    L = {fehler: L.fehler, zeit: juengster, geholt: q.geholt, heute: depot - vor, veraltet: P.filter(p => p.kursdatum < dt).map(p => p.wertpapier)};
     D.kennzahlen = [{...alt, stand: dt, depot, gewinn: depot - alt.einstand, aenderung: alt.vorher_depot == null ? null : depot - alt.vorher_depot, aenderung_pct: alt.vorher_depot == null ? null : (depot / alt.vorher_depot - 1) * 100}];
     // Tage nach dem Wochenstand merkt sich das Gerät selbst, damit der Verlauf keine Lücke bekommt
     let eigene = {}; try { eigene = JSON.parse(lesen(VL)) || {}; } catch (e) { eigene = {}; }
     for (const t in eigene) if (t <= alt.stand) delete eigene[t];
-    if (dt > alt.stand) eigene[dt] = depot;
-    try { localStorage.setItem(VL, JSON.stringify(eigene)); } catch (e) { /* voll oder gesperrt */ }
-    D.verlauf = D.verlauf.filter(r => r.datum < dt).concat(Object.keys(eigene).filter(t => t < dt).sort().map(t => ({datum: t, depot: eigene[t], einstand: alt.einstand})), {datum: dt, depot, einstand: alt.einstand});
-    const j = D.jahre[D.jahre.length - 1]; if (j.jahr === dt.slice(0, 4)) j.gewinn = +j.gewinn + diff;
+    if (dt > alt.stand && geaendert) eigene[dt] = depot;
+    merken(VL, eigene); const bezahlt = t => einstand - d3.sum(eigeneKaeufe, k => k.datum > t ? k.kosten : 0);
+    D.verlauf = D.verlauf.filter(r => r.datum < dt).concat(Object.keys(eigene).filter(t => t < dt).sort().map(t => ({datum: t, depot: eigene[t], einstand: bezahlt(t)})), {datum: dt, depot, einstand});
+    // Jahre: neue Käufe und Kursänderung seit dem Wochenstand; nach Neujahr beginnt eine neue Zeile
+    const jz = y => { let j = D.jahre.find(j => j.jahr === y); if (!j) { j = {jahr: y, eingezahlt: 0, gewinn: 0, dividenden: 0, vorabpauschale: 0, davon_steuerpflichtig: 0, steuer: 0, abbuchung: 0, status: 'Prognose'}; D.jahre.push(j); } return j; };
+    eigeneKaeufe.forEach(k => { const j = jz(k.datum.slice(0, 4)); j.eingezahlt = +j.eingezahlt + k.kosten; }); D.jahre.sort((a, b) => a.jahr - b.jahr);
+    { const j = jz(dt.slice(0, 4)); j.gewinn = +j.gewinn + diff; }
+    D._rente_live = rente(depot, einstand, dt);
     D.kaeufe.forEach(r => { const p = P.find(p => p.wertpapier.replace(' (ETF)', '') === r.wertpapier); if (p) r.kurs = p.kurs; });
-    const S = new Map(), st = D.durchschau[0];
+    if (!D.durchschau.length) return; const S = new Map(), st = D.durchschau[0];
     P.forEach(p => {
       const f = D._fonds[D._ticker[p.wertpapier]];
       const plus = (art, name, v, direkt) => { const s = art + '|' + name, x = S.get(s) || {art, name, wert: 0, direkt: 0, stand_von: st.stand_von, stand_bis: st.stand_bis}; x.wert += v; x.direkt += direkt; S.set(s, x); };
@@ -142,8 +190,9 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   let basis = await kurse(), geprueft = null, anzahl = 0;
   einrechnen(basis);
 
+  let inflation = null, zuletztLive = {};
   const calcs = {}, zeichner = {}, gebaut = new Map();
-  const daten = id => calcs[id] ? {status: 'ok', data: calcs[id].fn(...calcs[id].inputs.map(i => daten(i).data))} : D[id] ? {status: 'ok', data: D[id]} : {status: 'missing', data: []};
+  const daten = id => id === 'inflation' ? {status: inflation ? 'ok' : 'missing', data: inflation || []} : calcs[id] ? {status: 'ok', data: calcs[id].fn(...calcs[id].inputs.map(i => daten(i).data))} : D[id] ? {status: 'ok', data: D[id]} : {status: 'missing', data: []};
   const male = n => document.querySelectorAll('[data-draw="' + n + '"]').forEach(el => {
     if (el.closest('[hidden]')) return;
     try {
@@ -165,23 +214,66 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
   });
   dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
-  const paket = JSON.parse(roh); wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Schlüssel von diesem Gerät entfernen</button></div>'; sperre.hidden = true; wurzel.hidden = false;
+  wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Schlüssel von diesem Gerät entfernen</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
   new MutationObserver(alles).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
   document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', alles));
+  // Kauf eintragen
+  const el = (t, attr, ...kinder) => { const e = Object.assign(document.createElement(t), attr); e.append(...kinder); return e; };
+  const heuteISO = () => berlin(Date.now()).slice(0, 10), zahlDe = t => { t = t.trim().replace(/\s|€/g, ''); return t.includes(',') ? +t.replace(/\./g, '').replace(',', '.') : +t; };
+  const wp = el('select', {required: true}), isinF = el('input', {placeholder: 'z. B. IE00B4L5Y983', autocomplete: 'off', maxLength: 12}), dat = el('input', {type: 'date', required: true}), stk = el('input', {inputMode: 'decimal', placeholder: 'z. B. 12,5', autocomplete: 'off', required: true}), kos = el('input', {inputMode: 'decimal', placeholder: 'mit Gebühren', autocomplete: 'off', required: true});
+  const isinL = el('label', {hidden: true}, 'ISIN', isinF), knopfK = el('button', {type: 'submit', className: 'av-chip', textContent: 'Kauf speichern'}), sagt = el('p', {className: 'av-note', role: 'status'}), liste = el('ul', {className: 'eigene'}), teilen = el('button', {type: 'button', className: 'av-chip', textContent: 'Link fürs andere Gerät kopieren'});
+  const form = el('form', {className: 'kauf', noValidate: true}, el('label', {}, 'Wertpapier', wp), isinL, el('label', {}, 'Kaufdatum', dat), el('label', {}, 'Stück', stk), el('label', {}, 'Bezahlt in €', kos), knopfK);
+  const bereich = el('section', {className: 'av-panel', id: 'eintragen'}, el('h2', {className: 'av-h', textContent: 'Kauf eintragen'}), form, sagt, liste, teilen);
+  document.getElementById('jahres-tabelle').before(bereich); dat.value = dat.max = heuteISO(); dat.min = '2015-01-01';
+  { const c = el('button', {type: 'button', className: 'av-chip', textContent: 'Kauf eintragen'}); c.addEventListener('click', () => bereich.scrollIntoView({behavior: 'smooth'})); document.querySelector('.av-sprung').append(c); }
+  const auswahl = () => { const war = wp.value; wp.replaceChildren(...D.positionen.map(p => new Option(ohne(p.wertpapier), D._fonds[D._ticker[p.wertpapier]].isin)), new Option('Neues Wertpapier …', 'neu')); if (war) wp.value = war; };
+  wp.addEventListener('change', () => { isinL.hidden = wp.value !== 'neu'; });
+  const zeigeListe = () => {
+    teilen.hidden = !eigeneKaeufe.length;
+    liste.replaceChildren(...eigeneKaeufe.slice().sort((a, b) => a.datum < b.datum ? 1 : -1).map(k => { let ja = false; const x = el('button', {type: 'button', className: 'av-chip', textContent: 'Entfernen'}); x.addEventListener('click', () => { if (!ja) { ja = true; x.textContent = 'Wirklich entfernen?'; return; } eigeneKaeufe = eigeneKaeufe.filter(e => e.id !== k.id); merken(KL, eigeneKaeufe); sagt.textContent = 'Entfernt.'; frisch(); });
+      return el('li', {}, el('span', {textContent: uhr(k.datum) + ' · ' + k.name + ' · ' + k.stueck.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück · ' + k.kosten.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €'}), x); }));
+  };
+  const frisch = () => { einrechnen(mischen(basis, zuletztLive).q); auswahl(); zeigeListe(); alles(); };
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault(); sagt.style.color = 'var(--color-bad)'; const n = zahlDe(stk.value), b = zahlDe(kos.value); let isin = wp.value, name, art;
+    if (!(n > 0) || !(b > 0)) { sagt.textContent = 'Bitte Stück und Betrag als Zahl eintragen.'; return; }
+    if (!dat.value || dat.value > heuteISO()) { sagt.textContent = 'Bitte ein Kaufdatum bis heute wählen.'; return; }
+    if (isin === 'neu') {
+      isin = isinF.value.trim().toUpperCase(); if (!/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(isin)) { sagt.textContent = 'Eine ISIN hat 12 Zeichen, zum Beispiel IE00B4L5Y983.'; return; }
+      knopfK.disabled = true;
+      try { const x = (await (await fetch('https://api.onvista.de/api/v1/instruments/query?searchValue=' + isin, {credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(9000)})).json()).list.find(x => x.isin === isin); if (!x) { sagt.textContent = 'Zu dieser ISIN gibt es bei Onvista nichts.'; return; } if (x.entityType !== 'STOCK' && x.entityType !== 'FUND') { sagt.textContent = 'Das geht nur für Aktien, ETFs und Fonds.'; return; } name = x.name.slice(0, 80); art = x.entityType === 'FUND' ? 'ETF' : 'Aktie'; }
+      catch (e) { sagt.textContent = 'Onvista ist gerade nicht erreichbar. Bitte später noch einmal.'; return; } finally { knopfK.disabled = false; }
+    } else { const p = D.positionen.find(p => D._fonds[D._ticker[p.wertpapier]].isin === isin); name = ohne(p.wertpapier); art = p.art; const kurs = b / n / p.kurs; if (dat.value >= D.kennzahlen[0].stand.slice(0, 4) && (kurs > 3 || kurs < 1 / 3)) { sagt.textContent = 'Bitte prüfen: Das wären ' + (b / n).toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' € je Stück, der Kurs steht bei ' + p.kurs.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' €.'; return; } }
+    const k = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), datum: dat.value, isin, name, art, stueck: n, kosten: b}, neuListe = [...eigeneKaeufe, k];
+    if (abgleich(neuListe).length !== neuListe.length) { sagt.textContent = 'Dieser Kauf steht schon im Depot.'; return; }
+    if (!merken(KL, neuListe)) { sagt.textContent = 'Dieses Gerät erlaubt kein Speichern (privates Fenster?).'; return; }
+    eigeneKaeufe = neuListe; sagt.style.color = 'var(--color-ok)'; sagt.textContent = 'Gespeichert und eingerechnet. Er liegt nur auf diesem Gerät.'; stk.value = kos.value = isinF.value = ''; frisch(); if (!tickerZu(isin)) neu();
+  });
+  teilen.addEventListener('click', async () => { const u = location.origin + location.pathname + '#k=' + k + '&p=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(eigeneKaeufe)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); try { await navigator.clipboard.writeText(u); sagt.style.color = ''; sagt.textContent = 'Kopiert. Der Link enthält dein Passwort und diese Käufe. Öffne ihn nur auf deinen eigenen Geräten.'; } catch (e) { sagt.textContent = 'Kopieren ging nicht.'; } });
+
+  // Preisindex für die Ansicht in heutiger Kaufkraft: Eurostat, Deutschland, einmal pro Woche
+  async function preise() {
+    let c = null; try { c = JSON.parse(lesen(PL)); } catch (e) { c = null; }
+    if (!c || Date.now() - c.am > 6048e5) try {
+      const j = await (await fetch('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr?geo=DE&coicop18=TOTAL&unit=I25&sinceTimePeriod=2021-01', {credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000)})).json();
+      const l = Object.entries(j.dimension.time.category.index).map(([monat, i]) => ({monat, index: j.value[i]})).filter(x => x.index > 0).sort((a, b) => a.monat < b.monat ? -1 : 1); if (l.length > 12) { c = {am: Date.now(), l}; merken(PL, c); }
+    } catch (e) { /* dann ohne diese Ansicht */ }
+    if (c) { inflation = c.l; male('verlauf'); }
+  }
   let breite = innerWidth, t; addEventListener('resize', () => { if (innerWidth === breite) return; breite = innerWidth; clearTimeout(t); t = setTimeout(alles, 150); });
   let sicher = false; const weg = document.getElementById('weg');
-  weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich entfernen?'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); location.replace(location.pathname); });
+  weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich entfernen?'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); localStorage.removeItem(KL); location.replace(location.pathname); });
   let zuletzt = 0, laeuft = null;
   const neu = () => laeuft || (laeuft = (async () => {
-    zuletzt = Date.now(); const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis;
-    const x = mischen(basis, l); anzahl = x.live; geprueft = berlin(Date.now()).slice(11); if (x.q || L.fehler) einrechnen(x.q); alles();
+    zuletzt = Date.now(); const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis; zuletztLive = Object.keys(l).length ? l : zuletztLive;
+    const x = mischen(basis, l); anzahl = x.live; geprueft = berlin(Date.now()).slice(11); if (x.q || L.fehler) einrechnen(x.q); auswahl(); alles();
   })().finally(() => { laeuft = null; }));
   const knopf = document.getElementById('neu-laden'); if (knopf) knopf.addEventListener('click', async () => { knopf.disabled = true; await neu(); knopf.disabled = false; });
   const wieder = () => { if (!document.hidden && Date.now() - zuletzt > 30000) neu(); };   // auch beim Zurückkehren zur Seite sofort neue Kurse
   document.addEventListener('visibilitychange', wieder); addEventListener('pageshow', wieder); addEventListener('focus', wieder); addEventListener('online', wieder);
   setInterval(() => { if (!document.hidden) neu(); }, 300000);
-  neu();
+  auswahl(); zeigeListe(); neu(); preise();
 })();
 </script>
 </body>
