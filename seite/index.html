@@ -87,25 +87,37 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   { const s = document.createElement('script'); s.textContent = paket._rente; document.body.append(s); }
   const merken = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 
-  // Selbst eingetragene Käufe: liegen nur auf diesem Gerät, bis sie im Wochenstand stehen
+  // Selbst eingetragene Käufe und Verkäufe (v): liegen nur auf diesem Gerät, bis sie im Wochenstand stehen
   let eigeneKaeufe = []; try { eigeneKaeufe = JSON.parse(lesen(KL)) || []; } catch (e) { eigeneKaeufe = []; }
-  const gueltig = k => k && /^\w{1,40}$/.test(k.id) && /^\d{4}-\d\d-\d\d$/.test(k.datum) && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(k.isin) && typeof k.name === 'string' && k.name.length < 90 && k.stueck > 0 && k.kosten > 0;
+  const gueltig = k => k && /^\w{1,40}$/.test(k.id) && /^\d{4}-\d\d-\d\d$/.test(k.datum) && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(k.isin) && typeof k.name === 'string' && k.name.length < 90 && (k.v === undefined || k.v === true) && k.stueck > 0 && k.kosten > 0;
   if (m && m[2]) {   // Käufe von einem anderen Gerät
     try { JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[2].replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)))).filter(gueltig).forEach(k => { if (!eigeneKaeufe.some(e => e.id === k.id)) eigeneKaeufe.push(k); }); merken(KL, eigeneKaeufe); } catch (e) { /* unvollständiger Link */ }
     history.replaceState(null, '', '#k=' + k);
   }
   eigeneKaeufe = eigeneKaeufe.filter(gueltig);
   const tickerZu = isin => Object.keys(paket._fonds).find(t => paket._fonds[t].isin === isin), ohne = n => n.replace(' (ETF)', '');
-  const isinVon = new Map(Object.entries(paket._ticker).map(([n, t]) => [ohne(n), paket._fonds[t].isin]));
-  // Steht der Kauf schon im Wochenstand? Gleiches Wertpapier, höchstens 4 Tage und 2 % Stückzahl daneben, jeder nur einmal
+  // Steht die Buchung schon im Wochenstand? Gleiches Wertpapier, höchstens 4 Tage und 2 % Stückzahl daneben, jeder nur einmal
   function abgleich(liste) {
     const weg = new Set();
-    return liste.filter(k => { const t = paket.kaeufe.find(r => !weg.has(r.nr) && isinVon.get(r.wertpapier) === k.isin && Math.abs(Date.parse(r.datum) - Date.parse(k.datum)) <= 4 * 864e5 && Math.abs(r.stueck / k.stueck - 1) <= 0.02); if (t) weg.add(t.nr); return !t; });
+    return liste.filter(k => { const t = paket.buchungen.find(r => !weg.has(r) && r.isin === k.isin && (r.art === 'Verkauf') === !!k.v && Math.abs(Date.parse(r.datum) - Date.parse(k.datum)) <= 4 * 864e5 && Math.abs(r.stueck / k.stueck - 1) <= 0.02); if (t) weg.add(t); return !t; });
   }
   { const offen = abgleich(eigeneKaeufe); if (offen.length !== eigeneKaeufe.length) { eigeneKaeufe = offen; merken(KL, eigeneKaeufe); } }
-  function grundlage() {   // Wochenstand plus eigene Käufe
-    D = JSON.parse(roh); const alt = D.kennzahlen[0];
-    eigeneKaeufe.forEach((k, i) => {
+  let bewegung = [];   // Änderung des Einstands durch eigene Buchungen
+  const sortiert = l => l.slice().sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : (a.v ? 1 : 0) - (b.v ? 1 : 0));
+  const postenVon = (name, bis) => D.kaeufe.filter(r => r.wertpapier === name && r.datum <= bis).sort((a, b) => a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : 0);
+  function verkauf(k, alt) {   // älteste Anteile zuerst
+    const p = D.positionen.find(x => D._fonds[D._ticker[x.wertpapier]].isin === k.isin); if (!p) return;
+    const name = ohne(p.wertpapier), jahr = k.datum.slice(0, 4); let rest = k.stueck, kosten = 0;
+    for (const r of postenVon(name, k.datum)) { if (rest < 1e-6) break; const n = Math.min(rest, +r.stueck); rest -= n; kosten += n * r.einstand_je_stueck; r.stueck -= n; D.vorab.forEach(q => { if (q.nr === r.nr && String(q.jahr) >= jahr) q.stueck = +r.stueck; }); }
+    const n = k.stueck - Math.max(0, rest); D.kaeufe = D.kaeufe.filter(r => r.stueck > 1e-6); D.vorab = D.vorab.filter(q => q.stueck > 1e-6);
+    p.stueck -= n; p.einstand -= kosten; if (p.stueck < 1e-6) D.positionen = D.positionen.filter(x => x !== p);
+    alt.einstand -= kosten; bewegung.push({datum: k.datum, einstand: -kosten}); D.buchungen.push({datum: k.datum, wertpapier: name, isin: k.isin, art: 'Verkauf', stueck: n, betrag: k.kosten, gewinn: k.kosten - kosten});
+    D.verlauf.forEach(r => { if (r.datum >= k.datum) { r.einstand -= kosten; r.depot -= n * p.kurs; } });
+  }
+  function grundlage() {   // Wochenstand plus eigene Käufe und Verkäufe
+    D = JSON.parse(roh); const alt = D.kennzahlen[0]; bewegung = [];
+    sortiert(eigeneKaeufe).forEach((k, i) => {
+      if (k.v) { verkauf(k, alt); return; }
       let t = tickerZu(k.isin), p;
       if (t) p = D.positionen.find(x => D._ticker[x.wertpapier] === t);
       else {
@@ -115,7 +127,9 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
         if (!p) { D._ticker[name] = t; p = {wertpapier: name, art: etf ? 'ETF' : 'Aktie', stueck: 0, kurs: k.kosten / k.stueck, kursdatum: k.datum, wert: 0, einstand: 0, abstand_hoch_pct: 0}; D.positionen.push(p); }
       }
       p.stueck = +p.stueck + k.stueck; p.einstand = +p.einstand + k.kosten;
-      D.kaeufe.push({nr: 'e' + i, wertpapier: ohne(p.wertpapier), datum: k.datum, stueck: k.stueck, einstand_je_stueck: k.kosten / k.stueck, vorab_je_stueck: 0, kurs: +p.kurs, teilfreistellung: D._fonds[t].tfs, steuersatz: D.kaeufe[0].steuersatz});
+      const vj = [...new Set(D.vorab.map(q => String(q.jahr)))].filter(j => j >= k.datum.slice(0, 4)).map(j => { const q = D.vorab.find(q => q.wertpapier === ohne(p.wertpapier) && String(q.jahr) === j); if (!q) return null; const je = q.je_stueck_volles_jahr * (j === k.datum.slice(0, 4) ? (13 - +k.datum.slice(5, 7)) / 12 : 1); return {...q, nr: 'e' + i, datum: k.datum, stueck: k.stueck, je_stueck: je}; }).filter(Boolean);
+      D.vorab.push(...vj); bewegung.push({datum: k.datum, einstand: k.kosten}); D.buchungen.push({datum: k.datum, wertpapier: ohne(p.wertpapier), isin: k.isin, art: 'Kauf', stueck: k.stueck, betrag: k.kosten, gewinn: null});
+      D.kaeufe.push({nr: 'e' + i, wertpapier: ohne(p.wertpapier), datum: k.datum, stueck: k.stueck, einstand_je_stueck: k.kosten / k.stueck, vorab_je_stueck: d3.sum(vj.filter(q => String(q.jahr) < alt.stand.slice(0, 4)), q => q.je_stueck), kurs: +p.kurs, teilfreistellung: D._fonds[t].tfs, steuersatz: paket.kaeufe[0].steuersatz});
       alt.einstand = +alt.einstand + k.kosten;
       D.verlauf.forEach(r => { if (r.datum >= k.datum) { r.einstand = +r.einstand + k.kosten; r.depot = +r.depot + k.stueck * p.kurs; } });
     });
@@ -140,7 +154,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
       vor += p.stueck * (neu && x.vortag ? x.vortag : tag[t]);
     });
     if (!geaendert) { L.fehler = true; juengster = alt.stand; }
-    const depot = d3.sum(P, p => p.wert), dt = juengster.slice(0, 10), diff = depot - alt.depot - d3.sum(eigeneKaeufe, k => k.kosten);
+    const depot = d3.sum(P, p => p.wert), dt = juengster.slice(0, 10), diff = depot - alt.depot - d3.sum(eigeneKaeufe, k => k.v ? -k.kosten : k.kosten);
     P.forEach(p => { p.anteil_pct = rund(p.wert / depot * 100, 1); }); P.sort((a, b) => b.wert - a.wert);
     L = {fehler: L.fehler, zeit: juengster, geholt: q.geholt, heute: depot - vor, veraltet: P.filter(p => p.kursdatum < dt).map(p => p.wertpapier)};
     D.kennzahlen = [{...alt, stand: dt, depot, gewinn: depot - alt.einstand, aenderung: alt.vorher_depot == null ? null : depot - alt.vorher_depot, aenderung_pct: alt.vorher_depot == null ? null : (depot / alt.vorher_depot - 1) * 100}];
@@ -148,12 +162,16 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     let eigene = {}; try { eigene = JSON.parse(lesen(VL)) || {}; } catch (e) { eigene = {}; }
     for (const t in eigene) if (t <= alt.stand) delete eigene[t];
     if (dt > alt.stand && geaendert) eigene[dt] = depot;
-    merken(VL, eigene); const bezahlt = t => einstand - d3.sum(eigeneKaeufe, k => k.datum > t ? k.kosten : 0);
+    merken(VL, eigene); const bezahlt = t => einstand - d3.sum(bewegung, k => k.datum > t ? k.einstand : 0);
     D.verlauf = D.verlauf.filter(r => r.datum < dt).concat(Object.keys(eigene).filter(t => t < dt).sort().map(t => ({datum: t, depot: eigene[t], einstand: bezahlt(t)})), {datum: dt, depot, einstand});
     // Jahre: neue Käufe und Kursänderung seit dem Wochenstand; nach Neujahr beginnt eine neue Zeile
     const jz = y => { let j = D.jahre.find(j => j.jahr === y); if (!j) { j = {jahr: y, eingezahlt: 0, gewinn: 0, dividenden: 0, vorabpauschale: 0, davon_steuerpflichtig: 0, steuer: 0, abbuchung: 0, status: 'Prognose'}; D.jahre.push(j); } return j; };
-    eigeneKaeufe.forEach(k => { const j = jz(k.datum.slice(0, 4)); j.eingezahlt = +j.eingezahlt + k.kosten; }); D.jahre.sort((a, b) => a.jahr - b.jahr);
+    eigeneKaeufe.filter(k => !k.v).forEach(k => { const j = jz(k.datum.slice(0, 4)); j.eingezahlt = +j.eingezahlt + k.kosten; }); D.jahre.sort((a, b) => a.jahr - b.jahr);
     { const j = jz(dt.slice(0, 4)); j.gewinn = +j.gewinn + diff; }
+    if (eigeneKaeufe.length) D.jahre.forEach(j => { const q = D.vorab.filter(q => String(q.jahr) === String(j.jahr)); if (!q.length || String(j.jahr) < eigeneKaeufe.map(k => k.datum.slice(0, 4)).sort()[0]) return; const v = d3.sum(q, q => q.stueck * q.je_stueck), s = d3.sum(q, q => q.stueck * q.je_stueck * q.steuerpflichtiger_anteil), satz = +paket.kaeufe[0].steuersatz; Object.assign(j, {vorabpauschale: v, davon_steuerpflichtig: s, steuer: s * satz, abbuchung: Math.max(0, s - 1000) * satz}); });
+    { const y = dt.slice(0, 4), wertVon = new Map(P.map(p => [ohne(p.wertpapier), p])); if (!D.renditen.some(r => String(r.jahr) === y)) { const vj = D.renditen.filter(r => String(r.jahr) === String(y - 1) && +r.ende > 0); D.renditen.push(...vj.map(r => ({...r, jahr: y, anfang: r.ende, dividenden: 0}))); }
+      wertVon.forEach((p, n) => { if (!D.renditen.some(r => r.wertpapier === n && String(r.jahr) === y)) D.renditen.push({wertpapier: n, art: p.art, jahr: y, anfang: 0, ende: 0, dividenden: 0, bis: dt}); });
+      D.renditen.forEach(r => { if (String(r.jahr) === y) { const p = wertVon.get(r.wertpapier); r.ende = p ? p.wert : 0; r.bis = dt; } }); }
     D._rente_live = rente(depot, einstand, dt);
     D.kaeufe.forEach(r => { const p = P.find(p => p.wertpapier.replace(' (ETF)', '') === r.wertpapier); if (p) r.kurs = p.kurs; });
     if (!D.durchschau.length) return; const S = new Map(), st = D.durchschau[0];
@@ -219,21 +237,22 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
   new MutationObserver(alles).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
   document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', alles));
-  // Kauf eintragen
+  // Kauf oder Verkauf eintragen
   const el = (t, attr, ...kinder) => { const e = Object.assign(document.createElement(t), attr); e.append(...kinder); return e; };
   const heuteISO = () => berlin(Date.now()).slice(0, 10), zahlDe = t => { t = t.trim().replace(/\s|€/g, ''); return t.includes(',') ? +t.replace(/\./g, '').replace(',', '.') : +t; };
   const wp = el('select', {required: true}), isinF = el('input', {placeholder: 'z. B. IE00B4L5Y983', autocomplete: 'off', maxLength: 12}), dat = el('input', {type: 'date', required: true}), stk = el('input', {inputMode: 'decimal', placeholder: 'z. B. 12,5', autocomplete: 'off', required: true}), kos = el('input', {inputMode: 'decimal', placeholder: 'mit Gebühren', autocomplete: 'off', required: true});
-  const isinL = el('label', {hidden: true}, 'ISIN', isinF), knopfK = el('button', {type: 'submit', className: 'av-chip', textContent: 'Kauf speichern'}), sagt = el('p', {className: 'av-note', role: 'status'}), liste = el('ul', {className: 'eigene'}), teilen = el('button', {type: 'button', className: 'av-chip', textContent: 'Link fürs andere Gerät kopieren'});
-  const form = el('form', {className: 'kauf', noValidate: true}, el('label', {}, 'Wertpapier', wp), isinL, el('label', {}, 'Kaufdatum', dat), el('label', {}, 'Stück', stk), el('label', {}, 'Bezahlt in €', kos), knopfK);
-  const bereich = el('section', {className: 'av-panel', id: 'eintragen'}, el('h2', {className: 'av-h', textContent: 'Kauf eintragen'}), form, sagt, liste, teilen);
+  const isinL = el('label', {hidden: true}, 'ISIN', isinF), knopfK = el('button', {type: 'submit', className: 'av-chip', textContent: 'Speichern'}), sagt = el('p', {className: 'av-note', role: 'status'}), liste = el('ul', {className: 'eigene'}), teilen = el('button', {type: 'button', className: 'av-chip', textContent: 'Link fürs andere Gerät kopieren'});
+  let verkaufe = false; const kosT = el('span', {textContent: 'Bezahlt in €'}), arten = el('div', {className: 'av-chips'}, ...[['Kauf', false], ['Verkauf', true]].map(([t, v]) => { const b = el('button', {type: 'button', className: 'av-chip', textContent: t}); b.setAttribute('aria-pressed', String(!v)); b.addEventListener('click', () => { verkaufe = v; [...arten.children].forEach(c => c.setAttribute('aria-pressed', String(c === b))); kosT.textContent = v ? 'Erlös in € vor Steuer' : 'Bezahlt in €'; kos.placeholder = v ? 'nach Gebühren' : 'mit Gebühren'; sagt.textContent = ''; auswahl(); isinL.hidden = wp.value !== 'neu'; }); return b; })); arten.style.marginBottom = '12px';
+  const form = el('form', {className: 'kauf', noValidate: true}, el('label', {}, 'Wertpapier', wp), isinL, el('label', {}, 'Kaufdatum', dat), el('label', {}, 'Stück', stk), el('label', {}, kosT, kos), knopfK);
+  const bereich = el('section', {className: 'av-panel', id: 'eintragen'}, el('h2', {className: 'av-h', textContent: 'Kauf oder Verkauf eintragen'}), arten, form, sagt, liste, teilen);
   document.getElementById('jahres-tabelle').before(bereich); dat.value = dat.max = heuteISO(); dat.min = '2015-01-01';
-  { const c = el('button', {type: 'button', className: 'av-chip', textContent: 'Kauf eintragen'}); c.addEventListener('click', () => bereich.scrollIntoView({behavior: 'smooth'})); document.querySelector('.av-sprung').append(c); }
-  const auswahl = () => { const war = wp.value; wp.replaceChildren(...D.positionen.map(p => new Option(ohne(p.wertpapier), D._fonds[D._ticker[p.wertpapier]].isin)), new Option('Neues Wertpapier …', 'neu')); if (war) wp.value = war; };
+  { const c = el('button', {type: 'button', className: 'av-chip', textContent: 'Kauf oder Verkauf eintragen'}); c.addEventListener('click', () => bereich.scrollIntoView({behavior: 'smooth'})); document.querySelector('.av-sprung').append(c); }
+  const auswahl = () => { const war = wp.value; wp.replaceChildren(...D.positionen.map(p => new Option(ohne(p.wertpapier), D._fonds[D._ticker[p.wertpapier]].isin)), ...(verkaufe ? [] : [new Option('Neues Wertpapier …', 'neu')])); if ([...wp.options].some(o => o.value === war)) wp.value = war; };
   wp.addEventListener('change', () => { isinL.hidden = wp.value !== 'neu'; });
   const zeigeListe = () => {
     teilen.hidden = !eigeneKaeufe.length;
     liste.replaceChildren(...eigeneKaeufe.slice().sort((a, b) => a.datum < b.datum ? 1 : -1).map(k => { let ja = false; const x = el('button', {type: 'button', className: 'av-chip', textContent: 'Entfernen'}); x.addEventListener('click', () => { if (!ja) { ja = true; x.textContent = 'Wirklich entfernen?'; return; } eigeneKaeufe = eigeneKaeufe.filter(e => e.id !== k.id); merken(KL, eigeneKaeufe); sagt.textContent = 'Entfernt.'; frisch(); });
-      return el('li', {}, el('span', {textContent: uhr(k.datum) + ' · ' + k.name + ' · ' + k.stueck.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück · ' + k.kosten.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €'}), x); }));
+      return el('li', {}, el('span', {textContent: uhr(k.datum) + ' · ' + (k.v ? 'Verkauf ' : 'Kauf ') + k.name + ' · ' + k.stueck.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück · ' + k.kosten.toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' €'}), x); }));
   };
   const frisch = () => { einrechnen(mischen(basis, zuletztLive).q); auswahl(); zeigeListe(); alles(); };
   form.addEventListener('submit', async ev => {
@@ -246,12 +265,13 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
       try { const x = (await (await fetch('https://api.onvista.de/api/v1/instruments/query?searchValue=' + isin, {credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(9000)})).json()).list.find(x => x.isin === isin); if (!x) { sagt.textContent = 'Zu dieser ISIN gibt es bei Onvista nichts.'; return; } if (x.entityType !== 'STOCK' && x.entityType !== 'FUND') { sagt.textContent = 'Das geht nur für Aktien, ETFs und Fonds.'; return; } name = x.name.slice(0, 80); art = x.entityType === 'FUND' ? 'ETF' : 'Aktie'; }
       catch (e) { sagt.textContent = 'Onvista ist gerade nicht erreichbar. Bitte später noch einmal.'; return; } finally { knopfK.disabled = false; }
     } else { const p = D.positionen.find(p => D._fonds[D._ticker[p.wertpapier]].isin === isin); name = ohne(p.wertpapier); art = p.art; const kurs = b / n / p.kurs; if (dat.value >= D.kennzahlen[0].stand.slice(0, 4) && (kurs > 3 || kurs < 1 / 3)) { sagt.textContent = 'Bitte prüfen: Das wären ' + (b / n).toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' € je Stück, der Kurs steht bei ' + p.kurs.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' €.'; return; } }
-    const k = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), datum: dat.value, isin, name, art, stueck: n, kosten: b}, neuListe = [...eigeneKaeufe, k];
-    if (abgleich(neuListe).length !== neuListe.length) { sagt.textContent = 'Dieser Kauf steht schon im Depot.'; return; }
+    const k = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), datum: dat.value, isin, name, art, stueck: n, kosten: b, ...(verkaufe ? {v: true} : {})}, neuListe = [...eigeneKaeufe, k];
+    if (verkaufe) { const da = d3.sum(postenVon(name, dat.value), r => +r.stueck); if (n > da + 1e-4) { sagt.textContent = 'So viel hattest du an dem Tag nicht. Im Depot waren ' + da.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück.'; return; } k.stueck = Math.min(n, da); }
+    if (abgleich(neuListe).length !== neuListe.length) { sagt.textContent = verkaufe ? 'Dieser Verkauf ist schon eingerechnet.' : 'Dieser Kauf steht schon im Depot.'; return; }
     if (!merken(KL, neuListe)) { sagt.textContent = 'Dieses Gerät erlaubt kein Speichern (privates Fenster?).'; return; }
-    eigeneKaeufe = neuListe; sagt.style.color = 'var(--color-ok)'; sagt.textContent = 'Gespeichert und eingerechnet. Er liegt nur auf diesem Gerät.'; stk.value = kos.value = isinF.value = ''; frisch(); if (!tickerZu(isin)) neu();
+    eigeneKaeufe = neuListe; sagt.style.color = 'var(--color-ok)'; sagt.textContent = 'Gespeichert und eingerechnet. Der Eintrag liegt nur auf diesem Gerät.'; stk.value = kos.value = isinF.value = ''; frisch(); if (!tickerZu(isin)) neu();
   });
-  teilen.addEventListener('click', async () => { const u = location.origin + location.pathname + '#k=' + k + '&p=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(eigeneKaeufe)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); try { await navigator.clipboard.writeText(u); sagt.style.color = ''; sagt.textContent = 'Kopiert. Der Link enthält dein Passwort und diese Käufe. Öffne ihn nur auf deinen eigenen Geräten.'; } catch (e) { sagt.textContent = 'Kopieren ging nicht.'; } });
+  teilen.addEventListener('click', async () => { const u = location.origin + location.pathname + '#k=' + k + '&p=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(eigeneKaeufe)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); try { await navigator.clipboard.writeText(u); sagt.style.color = ''; sagt.textContent = 'Kopiert. Der Link enthält dein Passwort und diese Einträge. Öffne ihn nur auf deinen eigenen Geräten.'; } catch (e) { sagt.textContent = 'Kopieren ging nicht.'; } });
 
   // Preisindex für die Ansicht in heutiger Kaufkraft: Eurostat, Deutschland, einmal pro Woche
   async function preise() {
