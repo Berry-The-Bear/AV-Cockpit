@@ -74,14 +74,14 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   const holen = async f => { const r = await fetch(f + '?t=' + Date.now(), {cache: 'no-store'}); if (!r.ok) throw new Error(f + ' ' + r.status); return r; };
   const m = location.hash.match(/^#k=([\w-]{43})(?:&p=([\w-]+))?$/), k = m ? m[1] : lesen(SP);
   addEventListener('hashchange', () => { if (location.hash.startsWith('#k=')) location.reload(); });
-  if (!k) return halt('Bitte öffne die Seite einmal mit deinem vollständigen Link.');
+  if (!k) return halt('Bitte die Seite einmal mit der vollständigen Adresse samt Passwort öffnen.');
   let roh;
   try {
     const b = new Uint8Array(await (await holen('daten.bin')).arrayBuffer());
     const key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/') + '='), c => c.charCodeAt(0)), 'AES-GCM', false, ['decrypt']);
     try { roh = new TextDecoder().decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.slice(0, 12)}, key, b.slice(12))); }
-    catch (e) { return halt('Dieser Link passt nicht. Bitte prüfe, ob er vollständig ist.'); }
-  } catch (e) { return halt('Die Daten konnten nicht geladen werden. Bitte prüfe deine Internetverbindung.'); }
+    catch (e) { return halt('Die Adresse passt nicht. Bitte prüfen, ob sie vollständig ist.'); }
+  } catch (e) { return halt('Die Daten konnten nicht geladen werden. Bitte die Internetverbindung prüfen.'); }
   if (m) try { localStorage.setItem(SP, k); } catch (e) { /* privates Fenster: Link bleibt nötig */ }
   const paket = JSON.parse(roh); let D = JSON.parse(roh), L = {};
   { const s = document.createElement('script'); s.textContent = paket._rente; document.body.append(s); }
@@ -140,7 +140,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     if (['gesetzliche_rente', 'av_depot', 'freies_depot', 'summe', 'zusatz_grundbedarf'].some(f => Math.abs(probe[f] - alt[f]) > 2)) { console.error('Rentenrechnung weicht vom Wochenstand ab'); return false; }
     const x = window.rentenrechnung(paket._annahmen, depot, einstand, stand);
     const ft = window.rentenrechnung({...paket._annahmen, rendite: paket._annahmen.finanztip}, depot, einstand, stand).szenario;
-    D.szenarien = [{...alt, ...x.szenario, abstand_finanztip: ft.abstand_grundbedarf, zusatz_finanztip: ft.zusatz_grundbedarf}]; D.av_verlauf = x.av; D.kennzahlen[0].zusatz_tief = x.szenario.zusatz_grundbedarf; return true;
+    D.szenarien = [{...alt, ...x.szenario, abstand_finanztip: ft.abstand_grundbedarf, zusatz_finanztip: ft.zusatz_grundbedarf, av_finanztip: ft.av_depot, frei_finanztip: ft.freies_depot}]; D.av_verlauf = x.av; D.kennzahlen[0].zusatz_tief = x.szenario.zusatz_grundbedarf; return true;
   }
   const rund = (x, n = 2) => Math.round(x * 10 ** n) / 10 ** n;
   function einrechnen(q) {   // Tageskurse auf den Wochenstand legen
@@ -226,9 +226,9 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   dash.draw('live-stand', el => { el.textContent = uhr(L.zeit || D.kennzahlen[0].stand); });
   dash.draw('live-hinweis', el => {
     const heute = berlin(Date.now()), alt = L.veraltet || [], ganz = anzahl === Object.keys(D._ticker).length; let t, warn = false;
-    if (L.fehler) { t = 'Kurse sind gerade nicht erreichbar. Du siehst den letzten Wochenstand.'; warn = true; }
+    if (L.fehler) { t = 'Kurse sind gerade nicht erreichbar. Angezeigt wird der letzte Wochenstand.'; warn = true; }
     else if (!geprueft) t = 'Neueste Kurse werden geholt …';
-    else if (!anzahl) { t = 'Live-Kurse sind gerade nicht erreichbar. Du siehst die letzten Kurse von GitHub.'; warn = true; }
+    else if (!anzahl) { t = 'Live-Kurse sind gerade nicht erreichbar. Angezeigt werden die letzten Kurse von GitHub.'; warn = true; }
     else { t = 'Zuletzt geprüft um ' + geprueft + ' Uhr.' + (L.zeit.slice(0, 10) < heute.slice(0, 10) ? ' Seitdem gab es keinen Handel.' : '') + (ganz ? '' : ' Nicht alle Wertpapiere waren erreichbar.') + (alt.length ? ' Älterer Kurs bei: ' + alt.join(', ') + '.' : ''); warn = !ganz; }
     el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
   });
@@ -266,12 +266,12 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
       catch (e) { sagt.textContent = 'Onvista ist gerade nicht erreichbar. Bitte später noch einmal.'; return; } finally { knopfK.disabled = false; }
     } else { const p = D.positionen.find(p => D._fonds[D._ticker[p.wertpapier]].isin === isin); name = ohne(p.wertpapier); art = p.art; const kurs = b / n / p.kurs; if (dat.value >= D.kennzahlen[0].stand.slice(0, 4) && (kurs > 3 || kurs < 1 / 3)) { sagt.textContent = 'Bitte prüfen: Das wären ' + (b / n).toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' € je Stück, der Kurs steht bei ' + p.kurs.toLocaleString('de-DE', {maximumFractionDigits: 2}) + ' €.'; return; } }
     const k = {id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), datum: dat.value, isin, name, art, stueck: n, kosten: b, ...(verkaufe ? {v: true} : {})}, neuListe = [...eigeneKaeufe, k];
-    if (verkaufe) { const da = d3.sum(postenVon(name, dat.value), r => +r.stueck); if (n > da + 1e-4) { sagt.textContent = 'So viel hattest du an dem Tag nicht. Im Depot waren ' + da.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück.'; return; } k.stueck = Math.min(n, da); }
+    if (verkaufe) { const da = d3.sum(postenVon(name, dat.value), r => +r.stueck); if (n > da + 1e-4) { sagt.textContent = 'So viele Stück waren an dem Tag nicht im Depot. Vorhanden waren ' + da.toLocaleString('de-DE', {maximumFractionDigits: 4}) + ' Stück.'; return; } k.stueck = Math.min(n, da); }
     if (abgleich(neuListe).length !== neuListe.length) { sagt.textContent = verkaufe ? 'Dieser Verkauf ist schon eingerechnet.' : 'Dieser Kauf steht schon im Depot.'; return; }
     if (!merken(KL, neuListe)) { sagt.textContent = 'Dieses Gerät erlaubt kein Speichern (privates Fenster?).'; return; }
     eigeneKaeufe = neuListe; sagt.style.color = 'var(--color-ok)'; sagt.textContent = 'Gespeichert und eingerechnet. Der Eintrag liegt nur auf diesem Gerät.'; stk.value = kos.value = isinF.value = ''; frisch(); if (!tickerZu(isin)) neu();
   });
-  teilen.addEventListener('click', async () => { const u = location.origin + location.pathname + '#k=' + k + '&p=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(eigeneKaeufe)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); try { await navigator.clipboard.writeText(u); sagt.style.color = ''; sagt.textContent = 'Kopiert. Der Link enthält dein Passwort und diese Einträge. Öffne ihn nur auf deinen eigenen Geräten.'; } catch (e) { sagt.textContent = 'Kopieren ging nicht.'; } });
+  teilen.addEventListener('click', async () => { const u = location.origin + location.pathname + '#k=' + k + '&p=' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(eigeneKaeufe)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); try { await navigator.clipboard.writeText(u); sagt.style.color = ''; sagt.textContent = 'Kopiert. Die Adresse enthält das Passwort und diese Einträge. Nur auf eigenen Geräten öffnen.'; } catch (e) { sagt.textContent = 'Kopieren ging nicht.'; } });
 
   // Preisindex für die Ansicht in heutiger Kaufkraft: Eurostat, Deutschland, einmal pro Woche
   async function preise() {
