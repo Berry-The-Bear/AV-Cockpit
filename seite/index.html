@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.onvista.de; base-uri 'none'; form-action 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Cockpit">
 <title>Cockpit</title>
@@ -117,7 +117,30 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     D.durchschau = [...S.values()].map(x => ({...x, anteil_pct: x.wert / depot * 100}));
   }
   const kurse = async () => { try { return await (await holen('kurse.json')).json(); } catch (e) { return null; } };
-  einrechnen(await kurse());
+  // Live-Kurse: fragt Onvista direkt aus dem Browser. Übertragen wird nur, welches Wertpapier gefragt ist, nie Stückzahlen.
+  const PLATZ = ['Tradegate BSX', 'LS Exchange', 'gettex', 'Xetra', 'Frankfurt'];
+  const berlin = z => { const t = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).formatToParts(new Date(z)).map(x => [x.type, x.value])); return t.year + '-' + t.month + '-' + t.day + 'T' + t.hour + ':' + t.minute; };
+  async function live() {
+    const neu = {};
+    await Promise.all(Object.values(D._ticker).map(async t => {
+      try {
+        const f = D._fonds[t], r = await fetch('https://api.onvista.de/api/v1/instruments/' + (f.tfs ? 'FUND' : 'STOCK') + '/ISIN:' + f.isin + '/snapshot', {cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(9000)});
+        if (!r.ok) return;
+        const l = (await r.json()).quoteList.list.filter(q => q.isoCurrency === 'EUR' && q.last > 0 && q.datetimeLast && PLATZ.includes(q.market.name)).map(q => ({kurs: +q.last, zeit: berlin(q.datetimeLast), vortag: +q.previousLast || null, platz: PLATZ.indexOf(q.market.name)}));
+        const tag = l.map(q => q.zeit.slice(0, 10)).sort().pop();   // neuester Handelstag, dann bevorzugter Handelsplatz
+        const q = l.filter(q => q.zeit.slice(0, 10) === tag).sort((a, b) => a.platz - b.platz)[0]; if (q) neu[t] = q;
+      } catch (e) { /* dann gilt der Kurs von GitHub */ }
+    }));
+    return neu;
+  }
+  // Onvista zuerst, sonst der Kurs von GitHub; Ausreißer über 30 % gegenüber GitHub gelten als Fehler
+  const mischen = (a, neu) => {
+    const k = {...(a ? a.kurse : {})}; let n = 0;
+    for (const t in neu) { const x = k[t]; if (x && (neu[t].zeit.slice(0, 10) < x.zeit.slice(0, 10) || Math.abs(neu[t].kurs / x.kurs - 1) > 0.3)) continue; k[t] = neu[t]; n++; }
+    return {q: Object.keys(k).length ? {kurse: k, geholt: a && a.geholt} : null, live: n};
+  };
+  let basis = await kurse(), geprueft = null, anzahl = 0;
+  einrechnen(basis);
 
   const calcs = {}, zeichner = {}, gebaut = new Map();
   const daten = id => calcs[id] ? {status: 'ok', data: calcs[id].fn(...calcs[id].inputs.map(i => daten(i).data))} : D[id] ? {status: 'ok', data: D[id]} : {status: 'missing', data: []};
@@ -133,7 +156,14 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   window.dash = {colors: ['var(--s0)', 'var(--s1)', 'var(--s2)'], data: daten, calc: (id, c) => { calcs[id] = c; }, draw: (n, f) => { if (f) zeichner[n] = f; else male(n); }, setLink: id => history.replaceState(null, '', '#' + id)};
   const uhr = z => z.slice(8, 10) + '.' + z.slice(5, 7) + '.' + z.slice(0, 4) + (z.length > 10 ? ', ' + z.slice(11, 16) + ' Uhr' : ''), eu = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('de-DE') + ' €';
   dash.draw('live-stand', el => { el.textContent = uhr(L.zeit || D.kennzahlen[0].stand); });
-  dash.draw('live-hinweis', el => { el.textContent = L.fehler ? 'Tageskurse sind gerade nicht erreichbar. Du siehst den letzten Wochenstand.' : L.veraltet.length ? 'Älterer Kurs bei: ' + L.veraltet.join(', ') : ''; el.style.color = 'var(--color-warn)'; });
+  dash.draw('live-hinweis', el => {
+    const heute = berlin(Date.now()), alt = L.veraltet || [], ganz = anzahl === Object.keys(D._ticker).length; let t, warn = false;
+    if (L.fehler) { t = 'Kurse sind gerade nicht erreichbar. Du siehst den letzten Wochenstand.'; warn = true; }
+    else if (!geprueft) t = 'Neueste Kurse werden geholt …';
+    else if (!anzahl) { t = 'Live-Kurse sind gerade nicht erreichbar. Du siehst die letzten Kurse von GitHub.'; warn = true; }
+    else { t = 'Zuletzt geprüft um ' + geprueft + ' Uhr.' + (L.zeit.slice(0, 10) < heute.slice(0, 10) ? ' Seitdem gab es keinen Handel.' : '') + (ganz ? '' : ' Nicht alle Wertpapiere waren erreichbar.') + (alt.length ? ' Älterer Kurs bei: ' + alt.join(', ') + '.' : ''); warn = !ganz; }
+    el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
+  });
   dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
   const paket = JSON.parse(roh); wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Schlüssel von diesem Gerät entfernen</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
@@ -142,11 +172,16 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   let breite = innerWidth, t; addEventListener('resize', () => { if (innerWidth === breite) return; breite = innerWidth; clearTimeout(t); t = setTimeout(alles, 150); });
   let sicher = false; const weg = document.getElementById('weg');
   weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich entfernen?'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); location.replace(location.pathname); });
-  let zuletzt = Date.now();
-  const neu = async () => { zuletzt = Date.now(); const q = await kurse(); if (q || L.fehler) einrechnen(q); alles(); };
+  let zuletzt = 0, laeuft = null;
+  const neu = () => laeuft || (laeuft = (async () => {
+    zuletzt = Date.now(); const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis;
+    const x = mischen(basis, l); anzahl = x.live; geprueft = berlin(Date.now()).slice(11); if (x.q || L.fehler) einrechnen(x.q); alles();
+  })().finally(() => { laeuft = null; }));
   const knopf = document.getElementById('neu-laden'); if (knopf) knopf.addEventListener('click', async () => { knopf.disabled = true; await neu(); knopf.disabled = false; });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - zuletzt > 600000) neu(); });
-  setInterval(() => { if (!document.hidden) neu(); }, 900000);
+  const wieder = () => { if (!document.hidden && Date.now() - zuletzt > 30000) neu(); };   // auch beim Zurückkehren zur Seite sofort neue Kurse
+  document.addEventListener('visibilitychange', wieder); addEventListener('pageshow', wieder); addEventListener('focus', wieder); addEventListener('online', wieder);
+  setInterval(() => { if (!document.hidden) neu(); }, 300000);
+  neu();
 })();
 </script>
 </body>
