@@ -17,7 +17,7 @@
 --cds-chart-muted:#b5b2a8;--cds-chart-grid:#e6e4dc;--cds-chart-axis:#bdbab0;--cds-chart-reference:#8a877e;--cds-text-secondary:#6b6962;--cds-surface-popover:#fff;--cds-border:#cfccc2;--cds-shadow-popover:0 4px 16px #0002;
 --font-anthropic-sans:system-ui,-apple-system,"Segoe UI",sans-serif;--font-anthropic-serif:ui-serif,Georgia,serif;--s0:#3b6fd4;--s1:#c98a1b;--s2:#3a9b7a}
 @media (prefers-color-scheme:dark){:root{--color-fg:#f0eee6;--color-fg-muted:#a8a59b;--color-bg:#1c1b19;--color-panel:#262522;--color-border-line:#3a3834;--color-ok:#6cc08b;--color-bad:#ec7d70;--color-warn:#e0a85a;
---cds-chart-muted:#77746b;--cds-chart-grid:#3a3834;--cds-chart-axis:#57544d;--cds-chart-reference:#99968c;--cds-text-secondary:#a8a59b;--cds-surface-popover:#302e2a;--cds-border:#4a4741;--s0:#7ba3f0;--s1:#e0a94a;--s2:#5fbf9d}}
+--cds-chart-muted:#77746b;--cds-chart-grid:#3a3834;--cds-chart-axis:#57544d;--cds-chart-reference:#99968c;--cds-text-secondary:#a8a59b;--cds-surface-popover:#302e2a;--cds-border:#4a4741;--s0:#7ba3f0;--s1:#e0a94a;--s2:#5fbf9d;--av-grau:#8c8a82}}
 *{box-sizing:border-box}body{margin:0;background:var(--color-bg)}#dash-root{max-width:1180px;margin:0 auto;padding:20px max(16px,env(safe-area-inset-left)) 40px}
 #dash-root[hidden],#sperre[hidden]{display:none}.dash-select{appearance:auto;font:inherit;color:var(--color-fg);background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:8px;padding:6px 10px}
 #sperre{max-width:420px;margin:18vh auto;padding:0 20px;font-family:var(--font-anthropic-sans);color:var(--color-fg);line-height:1.5}
@@ -236,7 +236,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     else { t = 'Zuletzt geprüft um ' + geprueft + ' Uhr.' + (L.zeit.slice(0, 10) < heute.slice(0, 10) ? ' Seitdem gab es keinen Handel.' : '') + (ganz ? '' : ' Nicht alle Wertpapiere waren erreichbar.') + (alt.length ? ' Älterer Kurs bei: ' + alt.join(', ') + '.' : ''); warn = !ganz; }
     el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
   });
-  dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
+  dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.fehler ? '' : L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
   wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Schlüssel von diesem Gerät entfernen</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
   new MutationObserver(alles).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
@@ -252,7 +252,6 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   const form = el('form', {className: 'kauf', noValidate: true}, el('label', {}, 'Wertpapier', wp), isinL, el('label', {}, 'Kaufdatum', dat), el('label', {}, 'Stück', stk), el('label', {}, kosT, kos), knopfK);
   const bereich = el('section', {className: 'av-panel', id: 'eintragen'}, el('h2', {className: 'av-h', textContent: 'Kauf oder Verkauf eintragen'}), arten, form, sagt, liste, teilen);
   document.getElementById('jahres-tabelle').before(bereich); dat.value = dat.max = heuteISO(); dat.min = '2015-01-01';
-  { const c = el('button', {type: 'button', className: 'av-chip', textContent: 'Kauf oder Verkauf eintragen'}); c.addEventListener('click', () => bereich.scrollIntoView({behavior: 'smooth'})); document.querySelector('.av-sprung').append(c); }
   auswahl = () => { const war = wp.value; wp.replaceChildren(...D.positionen.map(p => new Option(ohne(p.wertpapier), D._fonds[D._ticker[p.wertpapier]].isin)), ...(verkaufe ? [] : [new Option('Neues Wertpapier …', 'neu')])); if ([...wp.options].some(o => o.value === war)) wp.value = war; };
   wp.addEventListener('change', () => { isinL.hidden = wp.value !== 'neu'; });
   zeigeListe = () => {
