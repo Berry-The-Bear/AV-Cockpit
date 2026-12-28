@@ -175,13 +175,16 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
       D.renditen.forEach(r => { if (String(r.jahr) === y) { const p = wertVon.get(r.wertpapier); r.ende = p ? p.wert : 0; r.bis = dt; } }); }
     D._rente_live = rente(depot, einstand, dt);
     D.kaeufe.forEach(r => { const p = P.find(p => p.wertpapier.replace(' (ETF)', '') === r.wertpapier); if (p) r.kurs = p.kurs; });
+    const av = D.av_depot[0], avq = q.kurse[av.ticker]; if (avq) av.kurs = avq.kurs; av.wert = rund(av.stueck * av.kurs);
     if (!D.durchschau.length) return; const S = new Map(), st = D.durchschau[0];
     P.forEach(p => {
       const f = D._fonds[D._ticker[p.wertpapier]];
-      const plus = (art, name, v, direkt) => { const s = art + '|' + name, x = S.get(s) || {art, name, wert: 0, direkt: 0, stand_von: st.stand_von, stand_bis: st.stand_bis}; x.wert += v; x.direkt += direkt; S.set(s, x); };
+      const plus = (art, name, v, direkt) => { const s = art + '|' + name, x = S.get(s) || {art, name, wert: 0, direkt: 0, av: 0, stand_von: st.stand_von, stand_bis: st.stand_bis}; x.wert += v; x.direkt += direkt; S.set(s, x); };
       [['land', 'laender'], ['branche', 'branchen']].forEach(([a, feld]) => { const ges = d3.sum(Object.values(f[feld])); Object.entries(f[feld]).forEach(([n, w]) => plus(a, n, p.wert * w / ges, 0)); });
       Object.entries(f.firmen).forEach(([n, w]) => plus('firma', n, p.wert * w / 100, f.tfs ? 0 : p.wert));
     });
+    { const f = D._fonds[av.ticker], betrag = +av.wert + +av.offen;
+      [['land', 'laender'], ['branche', 'branchen'], ['firma', 'firmen']].forEach(([art, feld]) => { const ges = art === 'firma' ? 100 : d3.sum(Object.values(f[feld])); Object.entries(f[feld]).forEach(([name, w]) => { const s = art + '|' + name; if (!S.has(s)) S.set(s, {art, name, wert: 0, direkt: 0, av: 0, stand_von: st.stand_von, stand_bis: st.stand_bis}); S.get(s).av += betrag * w / ges; }); }); }
     D.durchschau = [...S.values()].map(x => ({...x, anteil_pct: x.wert / depot * 100}));
   }
   const kurse = async () => { try { return await (await holen('kurse.json')).json(); } catch (e) { return null; } };
