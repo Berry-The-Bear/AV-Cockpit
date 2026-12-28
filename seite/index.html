@@ -237,7 +237,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
   });
   dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.fehler ? '' : L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
-  wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Schlüssel von diesem Gerät entfernen</button></div>'; sperre.hidden = true; wurzel.hidden = false;
+  wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Dieses Gerät abmelden</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
   new MutationObserver(alles).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
   document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', alles));
@@ -290,7 +290,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   }
   let breite = innerWidth, t; addEventListener('resize', () => { if (innerWidth === breite) return; breite = innerWidth; clearTimeout(t); t = setTimeout(alles, 150); });
   let sicher = false; const weg = document.getElementById('weg');
-  weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich entfernen?'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); localStorage.removeItem(KL); location.replace(location.pathname); });
+  weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich abmelden? Danach ist die Adresse mit Passwort nötig'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); localStorage.removeItem(KL); location.replace(location.pathname); });
   let zuletzt = 0, laeuft = null;
   const neu = () => laeuft || (laeuft = (async () => {
     zuletzt = Date.now(); const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis; zuletztLive = Object.keys(l).length ? l : zuletztLive;
