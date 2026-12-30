@@ -240,7 +240,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.fehler ? '' : L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
   wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Dieses Gerät abmelden</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
-  new MutationObserver(alles).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
+  new MutationObserver(l => { if (l.some(m => !m.target.classList.contains('av-tip'))) alles(); }).observe(wurzel, {attributes: true, attributeFilter: ['hidden'], subtree: true});
   document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', alles));
   // Kauf oder Verkauf eintragen
   let auswahl = () => {}, zeigeListe = () => {};
