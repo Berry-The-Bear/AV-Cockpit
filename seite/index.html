@@ -210,7 +210,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     for (const t in neu) { const x = k[t]; if (x && (neu[t].zeit.slice(0, 10) < x.zeit.slice(0, 10) || Math.abs(neu[t].kurs / x.kurs - 1) > 0.3)) continue; k[t] = neu[t]; n++; }
     return {q: Object.keys(k).length ? {kurse: k, geholt: a && a.geholt} : null, live: n};
   };
-  let basis = await kurse(), geprueft = null, anzahl = 0;
+  let basis = await kurse(), geprueft = null, anzahl = 0, ergebnis = '';
   einrechnen(basis);
 
   let inflation = null, zuletztLive = {};
@@ -230,10 +230,11 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   dash.draw('live-stand', el => { el.textContent = uhr(L.zeit || D.kennzahlen[0].stand); });
   dash.draw('live-hinweis', el => {
     const heute = berlin(Date.now()), alt = L.veraltet || [], ganz = anzahl === Object.keys(D._ticker).length; let t, warn = false;
-    if (L.fehler) { t = 'Kurse sind gerade nicht erreichbar. Angezeigt wird der letzte Wochenstand.'; warn = true; }
+    if (ergebnis === 'fehler') { t = 'Aktualisieren hat nicht geklappt. Bitte die Seite neu laden.'; warn = true; }
+    else if (L.fehler) { t = 'Kurse sind gerade nicht erreichbar. Angezeigt wird der letzte Wochenstand.'; warn = true; }
     else if (!geprueft) t = 'Neueste Kurse werden geholt …';
     else if (!anzahl) { t = 'Live-Kurse sind gerade nicht erreichbar. Angezeigt werden die letzten Kurse von GitHub.'; warn = true; }
-    else { t = 'Zuletzt geprüft um ' + geprueft + ' Uhr.' + (L.zeit.slice(0, 10) < heute.slice(0, 10) ? ' Seitdem gab es keinen Handel.' : '') + (ganz ? '' : ' Nicht alle Wertpapiere waren erreichbar.') + (alt.length ? ' Älterer Kurs bei: ' + alt.join(', ') + '.' : ''); warn = !ganz; }
+    else { t = 'Zuletzt geprüft um ' + geprueft + ' Uhr.' + (L.zeit.slice(0, 10) < heute.slice(0, 10) ? ' Seitdem gab es keinen Handel.' : ergebnis === 'gleich' ? ' Keine neueren Kurse, der letzte ist von ' + L.zeit.slice(11, 16) + ' Uhr.' : ergebnis === 'neu' ? ' Neue Kurse sind da.' : '') + (ganz ? '' : ' Nicht alle Wertpapiere waren erreichbar.') + (alt.length ? ' Älterer Kurs bei: ' + alt.join(', ') + '.' : ''); warn = !ganz; }
     el.textContent = t; el.style.color = warn ? 'var(--color-warn)' : '';
   });
   dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.fehler ? '' : L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
@@ -293,10 +294,16 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   weg.addEventListener('click', () => { if (!sicher) { sicher = true; weg.textContent = 'Wirklich abmelden? Danach ist die Adresse mit Passwort nötig'; return; } localStorage.removeItem(SP); localStorage.removeItem(VL); localStorage.removeItem(KL); location.replace(location.pathname); });
   let zuletzt = 0, laeuft = null;
   const neu = () => laeuft || (laeuft = (async () => {
-    zuletzt = Date.now(); const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis; zuletztLive = Object.keys(l).length ? l : zuletztLive;
+    zuletzt = Date.now(); ergebnis = ''; const [a, l] = await Promise.all([kurse(), live()]); basis = a || basis; zuletztLive = Object.keys(l).length ? l : zuletztLive;
     const x = mischen(basis, l); anzahl = x.live; geprueft = berlin(Date.now()).slice(11); if (x.q || L.fehler) einrechnen(x.q); auswahl(); alles();
   })().finally(() => { laeuft = null; }));
-  const knopf = document.getElementById('neu-laden'); if (knopf) knopf.addEventListener('click', async () => { knopf.disabled = true; await neu(); knopf.disabled = false; });
+  const knopf = document.getElementById('neu-laden'); if (knopf) { knopf.style.minWidth = '118px'; knopf.addEventListener('click', async () => {   // sichtbar rückmelden, auch wenn sich kein Kurs geändert hat
+    const stand = () => JSON.stringify(D.positionen.map(p => [p.wertpapier, p.kurs]).sort()), vorher = stand();
+    knopf.disabled = true; knopf.style.opacity = '.55'; knopf.textContent = 'Wird geprüft …'; ergebnis = '';
+    try { await Promise.all([neu(), new Promise(f => setTimeout(f, 700))]); ergebnis = stand() === vorher ? 'gleich' : 'neu'; }
+    catch (e) { console.error('Aktualisieren', e); ergebnis = 'fehler'; }
+    knopf.disabled = false; knopf.style.opacity = ''; knopf.textContent = 'Aktualisieren'; male('live-hinweis');
+  }); }
   const wieder = () => { if (!document.hidden && Date.now() - zuletzt > 30000) neu(); };   // auch beim Zurückkehren zur Seite sofort neue Kurse
   document.addEventListener('visibilitychange', wieder); addEventListener('pageshow', wieder); addEventListener('focus', wieder); addEventListener('online', wieder);
   setInterval(() => { if (!document.hidden) neu(); }, 300000);
