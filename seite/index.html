@@ -150,7 +150,7 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
     P.forEach(p => {
       const t = D._ticker[p.wertpapier], x = q.kurse[t]; tag[t] = +p.kurs;
       const neu = x && x.zeit.slice(0, 10) >= p.kursdatum;
-      if (neu) { tag[t] = x.kurs; geaendert = true; p.kursdatum = x.zeit.slice(0, 10); p.kurszeit = x.zeit; p.kursort = x.ort || 'Yahoo'; if (x.zeit > juengster) juengster = x.zeit; }
+      if (neu) { tag[t] = x.kurs; geaendert = true; if (x.zeit.slice(0, 4) > p.kursdatum.slice(0, 4)) p.jahresstart = p.kurs; p.vortag = x.vortag || (x.zeit.slice(0, 10) > p.kursdatum ? p.kurs : p.vortag); p.kursdatum = x.zeit.slice(0, 10); p.kurszeit = x.zeit; p.kursort = x.ort || 'Yahoo'; if (x.zeit > juengster) juengster = x.zeit; }
       p.kurs = tag[t]; p.wert = rund(p.stueck * tag[t]); p.gewinn = rund(p.wert - p.einstand); p.gewinn_pct = rund((p.wert / p.einstand - 1) * 100, 1);
       vor += p.stueck * (neu && x.vortag ? x.vortag : tag[t]);
     });
@@ -245,7 +245,6 @@ window.AV_KARTE = {"FJ":"M1000.0,363.5 1000.0,365.0 996.5,366.3 996.1,365.2 1000
   dash.draw('live-quellen', el => {
     el.replaceChildren(...D.positionen.map(p => { const z = document.createElement('li'); z.textContent = ohne(p.wertpapier) + ': ' + (+p.kurs).toLocaleString('de-DE', {minimumFractionDigits: 2, maximumFractionDigits: p.kurs < 1 ? 4 : 2}) + ' € · ' + uhr(p.kurszeit || p.kursdatum) + ' · ' + (p.kursort || 'Wochenstand'); return z; }));
   });
-  dash.draw('k-heute', el => { el.textContent = L.fehler ? '—' : eu(L.heute); el.style.color = L.fehler ? '' : L.heute >= 0 ? 'var(--color-ok)' : 'var(--color-bad)'; });
   wurzel.innerHTML = paket._html + '<div class="fuss"><span>Käufe und Bestände vom ' + paket._stand.split('-').reverse().join('.') + '</span><button type="button" class="av-chip" id="weg">Dieses Gerät abmelden</button></div>'; sperre.hidden = true; wurzel.hidden = false;
   { const h = wurzel.querySelector('[data-draw="live-hinweis"]'), d = document.createElement('details'), s = document.createElement('summary'), u = document.createElement('ul'); d.className = 'av-meta'; s.textContent = 'Kurszeit und Handelsplatz je Wertpapier'; u.dataset.draw = 'live-quellen'; u.style.cssText = 'margin:6px 0 0;padding-left:18px'; d.append(s, u); if (h) h.after(d); }
   const app = document.createElement('script'); app.textContent = '(() => {' + paket._js + '\n})();'; document.body.append(app); alles();
